@@ -1,6 +1,7 @@
 ---
 title: signalHistory
 description: Records the changes of a writable signal and gives you undo, redo, reset and clear.
+badge: stable
 entryPoint: ngxtension/signal-history
 contributors: ['enea-jahollari']
 ---

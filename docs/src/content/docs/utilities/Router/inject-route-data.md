@@ -1,6 +1,7 @@
 ---
 title: injectRouteData
 description: Read the current route's data (static data and resolver results) as a signal.
+badge: stable
 entryPoint: ngxtension/inject-route-data
 contributors: ['krzysztof-kachniarz']
 ---

@@ -1,6 +1,7 @@
 ---
 title: injectRouteFragment
 description: Read the URL fragment (the part after the hash) of the current route as a signal.
+badge: stable
 entryPoint: ngxtension/inject-route-fragment
 contributors: ['krzysztof-kachniarz']
 ---

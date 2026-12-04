@@ -1,6 +1,7 @@
 ---
 title: injectTextSelection
 description: Signals for the user's current text selection (text, ranges and their on-screen rectangles), updated on every selectionchange.
+badge: stable
 entryPoint: ngxtension/inject-text-selection
 contributors: ['fiorelozere']
 ---
