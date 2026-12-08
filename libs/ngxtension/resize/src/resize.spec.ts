@@ -1,6 +1,11 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { NgxResize, type ResizeOptions, type ResizeResult } from './resize';
+import {
+	injectResize,
+	NgxResize,
+	type ResizeOptions,
+	type ResizeResult,
+} from './resize';
 
 class MockResizeObserver {
 	static instances: MockResizeObserver[] = [];
@@ -104,9 +109,33 @@ describe(NgxResize.name, () => {
 		expect(host.results.length).toBe(3);
 	});
 
-	it('emits the initial result immediately when emitInitialResult is set and debounce is 0', () => {
-		const host = setup({ emitInitialResult: true, debounce: 0 });
+	it('emits the initial result immediately when emitInitialResult is set even with default debounce', () => {
+		const host = setup({ emitInitialResult: true });
 
 		expect(host.results.length).toBe(1);
+	});
+
+	it('continues emitting when re-subscribed via injectResize', () => {
+		@Component({ template: '' })
+		class InjectResizeHost {
+			resize$ = injectResize({ debounce: { scroll: 50, resize: 0 } });
+		}
+
+		const fixture = TestBed.createComponent(InjectResizeHost);
+		const results: ResizeResult[] = [];
+
+		const sub1 = fixture.componentInstance.resize$.subscribe((r) =>
+			results.push(r),
+		);
+		window.dispatchEvent(new Event('resize'));
+		expect(results.length).toBe(1);
+		sub1.unsubscribe();
+
+		const sub2 = fixture.componentInstance.resize$.subscribe((r) =>
+			results.push(r),
+		);
+		window.dispatchEvent(new Event('resize'));
+		expect(results.length).toBe(2);
+		sub2.unsubscribe();
 	});
 });

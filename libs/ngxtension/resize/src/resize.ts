@@ -149,11 +149,9 @@ function createResizeStream(
 	const screen = window?.screen;
 	const isSupport = !!window?.ResizeObserver;
 
-	let observer: ResizeObserver;
 	let lastBounds: Omit<ResizeResult, 'entries' | 'dpr'>;
 	let lastEntries: ResizeObserverEntry[] = [];
 
-	const torndown$ = new ReplaySubject<void>();
 	const scrollContainers: HTMLOrSVGElement[] | null = findScrollContainers(
 		nativeElement,
 		window,
@@ -172,15 +170,6 @@ function createResizeStream(
 			: debounce.resize
 		: null;
 
-	// a debounce of 0 (or none) means events are emitted right away
-	const debounceAndTorndown = <T>(
-		debounce: number | null,
-	): MonoTypeOperatorFunction<T> => {
-		return debounce
-			? pipe(debounceTime(debounce), takeUntil(torndown$))
-			: takeUntil(torndown$);
-	};
-
 	return new Observable<ResizeResult>((subscriber) => {
 		if (!isSupport) {
 			subscriber.error(
@@ -188,6 +177,19 @@ function createResizeStream(
 			);
 			return;
 		}
+
+		let observer: ResizeObserver | undefined;
+		const torndown$ = new ReplaySubject<void>(1);
+		const resizeObserverEntries$ = new Subject<ResizeObserverEntry[]>();
+
+		// a debounce of 0 (or none/non-positive) means events are emitted right away
+		const debounceAndTorndown = <T>(
+			debounceMs: number | null,
+		): MonoTypeOperatorFunction<T> => {
+			return debounceMs !== null && debounceMs > 0
+				? pipe(debounceTime(debounceMs), takeUntil(torndown$))
+				: takeUntil(torndown$);
+		};
 
 		zone.runOutsideAngular(() => {
 			if (emitInitialResult) {
@@ -214,7 +216,6 @@ function createResizeStream(
 			const boundCallback = () => void callback(lastEntries);
 
 			// ResizeObserver callbacks use the scroll debounce (as react-use-measure does)
-			const resizeObserverEntries$ = new Subject<ResizeObserverEntry[]>();
 			resizeObserverEntries$
 				.pipe(debounceAndTorndown(scrollDebounce))
 				.subscribe(callback);
@@ -265,6 +266,7 @@ function createResizeStream(
 				observer.unobserve(nativeElement);
 				observer.disconnect();
 			}
+			resizeObserverEntries$.complete();
 			torndown$.next();
 			torndown$.complete();
 		};
