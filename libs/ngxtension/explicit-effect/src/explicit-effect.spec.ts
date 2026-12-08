@@ -1,6 +1,7 @@
-import { Component, computed, signal } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { Component, computed, resource, signal } from '@angular/core';
+import { fakeAsync, flush, TestBed } from '@angular/core/testing';
 import { explicitEffect } from './explicit-effect';
+import { resourceValue } from './resource-effect-dep';
 
 describe(explicitEffect.name, () => {
 	let log: string[] = [];
@@ -107,6 +108,52 @@ describe(explicitEffect.name, () => {
 			});
 		});
 	});
+
+	it('should read a resource dep without calling value() when it has no value', () => {
+		const log: Array<string | undefined> = [];
+		const query = signal<'ok' | 'error'>('error');
+
+		TestBed.runInInjectionContext(() => {
+			const forecastResource = resource<string, 'ok' | 'error'>({
+				request: () => query(),
+				loader: async ({ request }) => {
+					if (request === 'error') {
+						throw new Error('Simulated error');
+					}
+					return request;
+				},
+			});
+
+			explicitEffect([forecastResource], ([snapshot]) => {
+				log.push(snapshot.value);
+			});
+
+			expect(() => TestBed.flushEffects()).not.toThrow();
+			expect(log).toEqual([undefined]);
+			expect(forecastResource.hasValue()).toBe(false);
+		});
+	});
+
+	it('should support resourceValue() as a safe dependency reader', fakeAsync(() => {
+		const log: unknown[] = [];
+		const query = signal('ready');
+
+		TestBed.runInInjectionContext(() => {
+			const forecastResource = resource<string, string>({
+				request: () => query(),
+				loader: ({ request }) => Promise.resolve(request),
+			});
+
+			explicitEffect([resourceValue(forecastResource)], ([value]) => {
+				log.push(value);
+			});
+		});
+
+		flush();
+		TestBed.flushEffects();
+
+		expect(log).toContain('ready');
+	}));
 
 	it('should skip the first run of the effect callback', () => {
 		const log: string[] = [];

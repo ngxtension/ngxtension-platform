@@ -1,17 +1,44 @@
 import {
 	CreateEffectOptions,
+	effect,
 	EffectCleanupRegisterFn,
 	EffectRef,
-	effect,
+	Resource,
 	untracked,
 } from '@angular/core';
+import {
+	isResource,
+	readResourceSnapshot,
+	ResourceSnapshot,
+} from './resource-effect-dep';
 
-/**
- * We want to have the Tuple in order to use the types in the function signature
- */
-type ExplicitEffectValues<T> = {
-	[K in keyof T]: () => T[K];
+type ExplicitEffectDepFn<T> = () => T;
+
+export type ExplicitEffectDependency<T = unknown> =
+	| ExplicitEffectDepFn<T>
+	| Resource<T>;
+
+type ResolveExplicitEffectValue<D> =
+	D extends Resource<infer TValue>
+		? ResourceSnapshot<TValue>
+		: D extends ExplicitEffectDepFn<infer V>
+			? V
+			: never;
+
+type ExplicitEffectParams<
+	Deps extends readonly ExplicitEffectDependency<unknown>[],
+> = {
+	-readonly [K in keyof Deps]: ResolveExplicitEffectValue<Deps[K]>;
 };
+
+function readExplicitEffectDep(
+	dep: ExplicitEffectDependency<unknown>,
+): unknown {
+	if (isResource(dep)) {
+		return readResourceSnapshot(dep);
+	}
+	return dep();
+}
 
 /**
  * Extend the regular set of effect options
@@ -47,16 +74,18 @@ declare interface CreateExplicitEffectOptions extends CreateEffectOptions {
  * @param options - The options for the effect with the addition of defer (it allows the computation to run on first change, not immediately)
  */
 export function explicitEffect<
-	Input extends readonly unknown[],
-	Params = Input,
+	const Deps extends readonly [...ExplicitEffectDependency<unknown>[]],
 >(
-	deps: readonly [...ExplicitEffectValues<Input>],
-	fn: (deps: Params, onCleanup: EffectCleanupRegisterFn) => void,
+	deps: Deps,
+	fn: (
+		deps: ExplicitEffectParams<Deps>,
+		onCleanup: EffectCleanupRegisterFn,
+	) => void,
 	options?: CreateExplicitEffectOptions | undefined,
 ): EffectRef {
 	let defer = options && options.defer;
 	return effect((onCleanup) => {
-		const depValues = deps.map((s) => s());
+		const depValues = deps.map((dep) => readExplicitEffectDep(dep));
 		untracked(() => {
 			if (!defer) {
 				fn(depValues as any, onCleanup);
