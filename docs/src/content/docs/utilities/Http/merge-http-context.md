@@ -1,6 +1,7 @@
 ---
 title: mergeHttpContext
 description: Combine several HttpContext instances into one, so you can compose reusable request flags like caching and logging on a single HttpClient call.
+badge: stable
 entryPoint: ngxtension/merge-http-context
 contributors: ['krzysztof-kachniarz']
 ---
