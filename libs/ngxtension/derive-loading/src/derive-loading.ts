@@ -1,16 +1,24 @@
 import {
 	combineLatest,
+	concat,
 	debounce,
+	defer,
 	distinctUntilChanged,
+	EMPTY,
 	map,
+	materialize,
 	merge,
+	mergeMap,
 	MonoTypeOperatorFunction,
 	Observable,
+	of,
 	OperatorFunction,
 	ReplaySubject,
 	share,
 	startWith,
+	take,
 	takeUntil,
+	throwError,
 	timer,
 } from 'rxjs';
 
@@ -37,6 +45,10 @@ export type DeriveLoadingOptions = {
  * If the async operation takes longer than threshold + loadingtime, "false" will be emitted after the operation
  * has finished.
  *
+ * The operation is finished when the source first emits, or when it completes or errors without emitting.
+ * If the source errors before the threshold, the error is re-thrown immediately; if it errors after the
+ * threshold, "false" is emitted first and the error is then re-thrown.
+ *
  * @param options - The options to configure the loading state derivation.
  * @returns A observable that emits the loading flag.
  *
@@ -49,24 +61,49 @@ export function deriveLoading<T>(
 	const loadingTime = options?.loadingTime ?? 1000;
 
 	return function <T>(source: Observable<T>): Observable<boolean> {
-		const result$ = source.pipe(
-			share({
-				connector: () => new ReplaySubject(1),
-				resetOnComplete: false,
-				resetOnRefCountZero: true,
-				resetOnError: true,
-			}),
-		);
+		return defer(() => {
+			let loadingStarted = false;
 
-		return merge(
-			timer(threshold).pipe(
-				map(() => true),
-				takeUntil(result$),
-			),
-			combineLatest([result$, timer(threshold + loadingTime)]).pipe(
-				map(() => false),
-			),
-		).pipe(startWith(false), distinctUntilChanged(), handleSyncValue());
+			const result$ = source.pipe(
+				share({
+					connector: () => new ReplaySubject(1),
+					resetOnComplete: false,
+					resetOnRefCountZero: true,
+					resetOnError: false,
+				}),
+			);
+
+			/* Emits once when the source first emits, completes or errors, so the
+			 * loading flag also resets for a source that never emits. */
+			const settled$ = result$.pipe(materialize(), take(1));
+
+			return merge(
+				timer(threshold).pipe(
+					takeUntil(settled$),
+					map(() => {
+						loadingStarted = true;
+						return true;
+					}),
+				),
+				settled$.pipe(
+					mergeMap((notification) =>
+						notification.kind === 'E' && !loadingStarted
+							? throwError(() => notification.error)
+							: EMPTY,
+					),
+				),
+				combineLatest([settled$, timer(threshold + loadingTime)]).pipe(
+					mergeMap(([notification]) =>
+						notification.kind === 'E'
+							? concat(
+									of(false),
+									throwError(() => notification.error),
+								)
+							: of(false),
+					),
+				),
+			).pipe(startWith(false), distinctUntilChanged(), handleSyncValue());
+		});
 	};
 }
 
