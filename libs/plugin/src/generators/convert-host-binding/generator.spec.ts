@@ -134,6 +134,10 @@ describe('convert-host-binding generator', () => {
 		tree = createTreeWithEmptyWorkspace();
 	});
 
+	afterEach(() => {
+		jest.restoreAllMocks();
+	});
+
 	it('should convert properly for component', async () => {
 		const readContent = setup('componentWithHostBinding');
 		await convertHostBindingGenerator(tree, options);
@@ -195,7 +199,7 @@ describe('convert-host-binding generator', () => {
 	});
 
 	it('should warn when two members bind the same host key', async () => {
-		const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+		const warn = jest.spyOn(logger, 'warn').mockImplementation(jest.fn());
 		setup('componentWithDuplicateHostBinding');
 
 		await convertHostBindingGenerator(tree, options);
@@ -203,11 +207,10 @@ describe('convert-host-binding generator', () => {
 		expect(warn).toHaveBeenCalledWith(
 			expect.stringContaining(`'[class.active]'`),
 		);
-		warn.mockRestore();
 	});
 
 	it('should warn when two methods listen to the same host event', async () => {
-		const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+		const warn = jest.spyOn(logger, 'warn').mockImplementation(jest.fn());
 		tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
 		tree.write('package.json', `{"dependencies": {"@angular/core": "17.3.0"}}`);
 		tree.write(
@@ -226,7 +229,36 @@ export class MyDirective {
 		await convertHostBindingGenerator(tree, options);
 
 		expect(warn).toHaveBeenCalledWith(expect.stringContaining(`'(click)'`));
-		warn.mockRestore();
+	});
+
+	it('should warn and avoid duplicate keys when an existing host property uses the same key', async () => {
+		const warn = jest.spyOn(logger, 'warn').mockImplementation(jest.fn());
+		tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
+		tree.write('package.json', `{"dependencies": {"@angular/core": "17.3.0"}}`);
+		tree.write(
+			'libs/my-file.ts',
+			`
+import { Directive, HostListener } from '@angular/core';
+
+@Directive({
+  selector: '[myDir]',
+  host: {
+    '(click)': 'existingClick()',
+  },
+})
+export class MyDirective {
+  existingClick() {}
+  @HostListener('click') onClick() {}
+}
+`,
+		);
+
+		await convertHostBindingGenerator(tree, options);
+
+		const updated = tree.read('libs/my-file.ts', 'utf8');
+		expect(warn).toHaveBeenCalledWith(expect.stringContaining(`'(click)'`));
+		expect(updated.match(/'\(click\)'/g)).toHaveLength(1);
+		expect(updated).toContain(`'(click)': 'onClick()'`);
 	});
 
 	it.each([
@@ -235,6 +267,7 @@ export class MyDirective {
 			'devDependencies with an empty dependencies object',
 			`{"dependencies": {}, "devDependencies": {"@angular/core": "17.3.0"}}`,
 		],
+		['peerDependencies', `{"peerDependencies": {"@angular/core": "17.3.0"}}`],
 	])(
 		'should convert when @angular/core is only in %s',
 		async (_, packageJson) => {
@@ -249,7 +282,6 @@ export class MyDirective {
 			expect(exit).not.toHaveBeenCalled();
 			expect(updated).not.toContain('@HostBinding');
 			expect(updated).toContain('host:');
-			exit.mockRestore();
 		},
 	);
 });

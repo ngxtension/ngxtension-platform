@@ -8,7 +8,7 @@ import {
 } from '@nx/devkit';
 import { readFileSync } from 'node:fs';
 import { exit } from 'node:process';
-import { SyntaxKind } from 'ts-morph';
+import { Node, SyntaxKind } from 'ts-morph';
 import { ContentsStore } from '../shared-utils/contents-store';
 import { ConvertHostBindingGeneratorSchema } from './schema';
 
@@ -50,7 +50,8 @@ export async function convertHostBindingGenerator(
 	const packageJson = readJson(tree, 'package.json');
 	const angularCorePackage =
 		packageJson['dependencies']?.['@angular/core'] ||
-		packageJson['devDependencies']?.['@angular/core'];
+		packageJson['devDependencies']?.['@angular/core'] ||
+		packageJson['peerDependencies']?.['@angular/core'];
 
 	if (!angularCorePackage) {
 		logger.error(`[ngxtension] No @angular/core detected`);
@@ -140,11 +141,11 @@ const addHostProperty = (sourceFile) => {
 		const warnIfDuplicate = (
 			hostProperties: Record<string, string>,
 			key: string,
-			element,
+			nextValue: string,
 		) => {
 			if (key in hostProperties) {
 				logger.warn(
-					`[ngxtension] ${klass.getName()} in ${sourceFile.getFilePath()} uses the host key ${key} on more than one member. Only the last one (${element.getName()}) is kept and ${hostProperties[key]} is dropped, please merge them by hand.`,
+					`[ngxtension] ${klass.getName()} in ${sourceFile.getFilePath()} uses the host key ${key} on more than one member. Only the last one (${nextValue}) is kept and ${hostProperties[key]} is dropped, please merge them by hand.`,
 				);
 			}
 		};
@@ -158,10 +159,11 @@ const addHostProperty = (sourceFile) => {
 						? getHostBindingKey(argument.getText())
 						: element.getName();
 
-					warnIfDuplicate(hostBindings, binding, element);
-					hostBindings[binding] = isMethodDeclaration(element)
+					const value = isMethodDeclaration(element)
 						? `'${element.getName()}()'`
 						: `'${element.getName()}'`;
+					warnIfDuplicate(hostBindings, binding, value);
+					hostBindings[binding] = value;
 					/** Remove the HostBinding decorator */
 					hostBindingDecorator.remove();
 				}
@@ -170,11 +172,12 @@ const addHostProperty = (sourceFile) => {
 				if (hostListenerDecorator) {
 					const [event, ...args] = hostListenerDecorator.getArguments();
 					const binding = getHostListenerKey(event.getText());
-					warnIfDuplicate(hostListeners, binding, element);
-					hostListeners[binding] =
+					const value =
 						args.length && element.getParameters().length
 							? `'${element.getName()}(${args.map((arg) => arg.getText().replace(/^\['|'\]$/g, '')).join(', ')})'`
 							: `'${element.getName()}()'`;
+					warnIfDuplicate(hostListeners, binding, value);
+					hostListeners[binding] = value;
 
 					/** Remove the HostListener decorator */
 					hostListenerDecorator.remove();
@@ -202,7 +205,7 @@ const addHostProperty = (sourceFile) => {
 		processGetters();
 		processMethods();
 
-		const resolveHostProperties = (hostProperties) => {
+		const resolveHostProperties = (hostProperties: Record<string, string>) => {
 			if (Object.keys(hostProperties).length > 0) {
 				// If no decorator arguments exist, add an empty object literal
 				if (decorator.getArguments().length === 0) {
@@ -217,10 +220,29 @@ const addHostProperty = (sourceFile) => {
 						SyntaxKind.ObjectLiteralExpression,
 					);
 					Object.entries(hostProperties).forEach(([key, value]) => {
-						existingHostBindings.addPropertyAssignment({
-							name: key,
-							initializer: value,
-						});
+						const normalizedKey = removeQuotes(key);
+						const existingProperty = existingHostBindings
+							.getProperties()
+							.find(
+								(prop) =>
+									Node.isPropertyAssignment(prop) &&
+									removeQuotes(prop.getName()) === normalizedKey,
+							);
+
+						if (
+							existingProperty &&
+							Node.isPropertyAssignment(existingProperty)
+						) {
+							logger.warn(
+								`[ngxtension] ${klass.getName()} in ${sourceFile.getFilePath()} already defines the host key ${key} (${existingProperty.getInitializer()?.getText()}). Replacing it with ${value}, please merge them by hand.`,
+							);
+							existingProperty.setInitializer(value);
+						} else {
+							existingHostBindings.addPropertyAssignment({
+								name: key,
+								initializer: value,
+							});
+						}
 					});
 				} else {
 					configObject.addPropertyAssignment({
