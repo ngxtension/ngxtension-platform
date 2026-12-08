@@ -41,8 +41,9 @@ export async function convertToSFCGenerator(
 	const contentsStore = new ContentsStore();
 	const packageJson = readJson(tree, 'package.json');
 	const angularCorePackage =
-		packageJson['dependencies']['@angular/core'] ||
-		packageJson['devDependencies']['@angular/core'];
+		packageJson['dependencies']?.['@angular/core'] ||
+		packageJson['devDependencies']?.['@angular/core'] ||
+		packageJson['peerDependencies']?.['@angular/core'];
 
 	if (!angularCorePackage) {
 		logger.error(`[ngxtension] No @angular/core detected`);
@@ -92,6 +93,9 @@ export async function convertToSFCGenerator(
 		}
 	}
 
+	const filesToDelete = new Set<string>();
+	const retainedFiles = new Set<string>();
+
 	for (const { path: sourcePath } of contentsStore.collection) {
 		if (!sourcePath.endsWith('.ts')) continue;
 
@@ -134,11 +138,7 @@ export async function convertToSFCGenerator(
 							const templateText = tree.read(templatePath, 'utf8');
 							const templateTextLines = templateText.split('\n').length;
 
-							// if the template is not too long and does not contain any js interpolation
-							if (
-								!templateText.includes('${') &&
-								templateTextLines <= maxInlineTemplateLines
-							) {
+							if (templateTextLines <= maxInlineTemplateLines) {
 								try {
 									// replace the templateUrl with the template
 									property.replaceWithText(
@@ -146,14 +146,15 @@ export async function convertToSFCGenerator(
 									);
 
 									contentsStore.track(templatePath, templateText);
-
-									// remove the templateUrl file
-									tree.delete(templatePath);
+									filesToDelete.add(templatePath);
 								} catch (err) {
+									retainedFiles.add(templatePath);
 									logger.error(
 										`[ngxtension] Skipping ${sourcePath} due to error: ${err}`,
 									);
 								}
+							} else {
+								retainedFiles.add(templatePath);
 							}
 						}
 
@@ -173,10 +174,20 @@ export async function convertToSFCGenerator(
 							const stylePaths = styleUrls.map((styleUrl) =>
 								joinPathFragments(dirname(sourcePath), styleUrl),
 							);
+
+							if (decoratorArg.getProperty('styles')) {
+								stylePaths.forEach((stylePath) => retainedFiles.add(stylePath));
+								logger.warn(
+									`[ngxtension] Skipping ${decoratorPropertyName} in ${sourcePath}: component already defines inline "styles"`,
+								);
+								return;
+							}
+
 							const missingStylePath = stylePaths.find(
 								(stylePath) => !tree.exists(stylePath),
 							);
 							if (missingStylePath) {
+								stylePaths.forEach((stylePath) => retainedFiles.add(stylePath));
 								logger.warn(
 									`[ngxtension] Skipping ${decoratorPropertyName} in ${sourcePath}: "${missingStylePath}" does not exist`,
 								);
@@ -203,14 +214,18 @@ export async function convertToSFCGenerator(
 
 									stylePaths.forEach((stylePath, index) => {
 										contentsStore.track(stylePath, styleTexts[index]);
-										// remove the styleUrl file
-										tree.delete(stylePath);
+										filesToDelete.add(stylePath);
 									});
 								} catch (err) {
+									stylePaths.forEach((stylePath) =>
+										retainedFiles.add(stylePath),
+									);
 									logger.error(
 										`[ngxtension] Skipping ${sourcePath} due to error: ${err}`,
 									);
 								}
+							} else {
+								stylePaths.forEach((stylePath) => retainedFiles.add(stylePath));
 							}
 						}
 					});
@@ -218,6 +233,12 @@ export async function convertToSFCGenerator(
 		}
 
 		tree.write(sourcePath, sourceFile.getFullText());
+	}
+
+	for (const filePath of filesToDelete) {
+		if (!retainedFiles.has(filePath) && tree.exists(filePath)) {
+			tree.delete(filePath);
+		}
 	}
 
 	await formatFiles(tree);

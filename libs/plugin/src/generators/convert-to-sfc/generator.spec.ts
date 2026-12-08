@@ -1,4 +1,4 @@
-import { Tree } from '@nx/devkit';
+import { logger, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import * as ts from 'typescript';
 
@@ -163,14 +163,22 @@ describe('convertToSFCGenerator edge cases', () => {
 		maxInlineStyleLines: 10,
 	};
 
-	function setup(component: string, files: Record<string, string>) {
+	function setup(
+		component: string,
+		files: Record<string, string>,
+		packageJson = `{"dependencies": {"@angular/core": "17.1.0"}}`,
+	) {
 		tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-		tree.write('package.json', `{"dependencies": {"@angular/core": "17.1.0"}}`);
+		tree.write('package.json', packageJson);
 		tree.write('libs/my-file.ts', component);
 		for (const [path, content] of Object.entries(files)) {
 			tree.write(path, content);
 		}
 	}
+
+	afterEach(() => {
+		jest.restoreAllMocks();
+	});
 
 	/** Returns the runtime (cooked) string values of the template literals in the decorator property. */
 	function readInlinedValues(source: string, propertyName: string) {
@@ -276,6 +284,7 @@ export class MyCmp {}
 	it.each([
 		['backticks', '<code>`npm i`</code>'],
 		['backslashes', '<input pattern="\\d+" />'],
+		['template interpolation syntax', '<code>${value}</code>'],
 	])('should keep %s intact when inlining a template', async (_, html) => {
 		setup(
 			`
@@ -358,5 +367,120 @@ export class MyCmp {}
 
 		expect(tree.read('libs/my-file.ts', 'utf8')).toEqual(component);
 		expect(tree.exists('libs/my-file.css')).toBe(true);
+	});
+
+	it.each([
+		['devDependencies', `{"devDependencies": {"@angular/core": "17.1.0"}}`],
+		['peerDependencies', `{"peerDependencies": {"@angular/core": "17.1.0"}}`],
+	])(
+		'should work when @angular/core is only in %s without dependencies',
+		async (_, packageJson) => {
+			setup(
+				`
+import { Component } from '@angular/core';
+
+@Component({
+  templateUrl: './my-file.html'
+})
+export class MyCmp {}
+`,
+				{ 'libs/my-file.html': '<h1>Hi</h1>' },
+				packageJson,
+			);
+
+			await convertToSFCGenerator(tree, options);
+
+			const updated = tree.read('libs/my-file.ts', 'utf8');
+			expect(updated).not.toContain('templateUrl');
+			expect(readInlinedValues(updated, 'template')).toEqual([
+				'\n<h1>Hi</h1>\n',
+			]);
+		},
+	);
+
+	it('should skip styleUrl and warn when the component already has inline styles', async () => {
+		const warn = jest.spyOn(logger, 'warn').mockImplementation(jest.fn());
+		setup(
+			`
+import { Component } from '@angular/core';
+
+@Component({
+  template: '<h1>Hi</h1>',
+  styles: ['h1 { color: green; }'],
+  styleUrl: './my-file.css'
+})
+export class MyCmp {}
+`,
+			{ 'libs/my-file.css': 'h1 { color: red; }' },
+		);
+
+		await convertToSFCGenerator(tree, options);
+
+		const updated = tree.read('libs/my-file.ts', 'utf8');
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining('inline "styles"'),
+		);
+		expect(updated).toContain(`styleUrl: './my-file.css'`);
+		expect(tree.exists('libs/my-file.css')).toBe(true);
+	});
+
+	it('should inline a shared stylesheet into all components before deleting it', async () => {
+		setup(
+			`
+import { Component } from '@angular/core';
+
+@Component({
+  template: '<h1>A</h1>',
+  styleUrl: './shared.css'
+})
+export class CmpA {}
+
+@Component({
+  template: '<h1>B</h1>',
+  styleUrl: './shared.css'
+})
+export class CmpB {}
+`,
+			{ 'libs/shared.css': 'h1 { color: red; }' },
+		);
+
+		await convertToSFCGenerator(tree, options);
+
+		const updated = tree.read('libs/my-file.ts', 'utf8');
+		expect(updated).not.toContain('styleUrl');
+		expect(readInlinedValues(updated, 'styles')).toEqual([
+			'\nh1 { color: red; }\n',
+			'\nh1 { color: red; }\n',
+		]);
+		expect(tree.exists('libs/shared.css')).toBe(false);
+	});
+
+	it('should keep a shared stylesheet if another component skips inlining it', async () => {
+		jest.spyOn(logger, 'warn').mockImplementation(jest.fn());
+		setup(
+			`
+import { Component } from '@angular/core';
+
+@Component({
+  template: '<h1>A</h1>',
+  styleUrl: './shared.css'
+})
+export class CmpA {}
+
+@Component({
+  template: '<h1>B</h1>',
+  styles: ['h2 { color: blue; }'],
+  styleUrl: './shared.css'
+})
+export class CmpB {}
+`,
+			{ 'libs/shared.css': 'h1 { color: red; }' },
+		);
+
+		await convertToSFCGenerator(tree, options);
+
+		const updated = tree.read('libs/my-file.ts', 'utf8');
+		expect(updated).toContain(`styleUrl: './shared.css'`);
+		expect(tree.exists('libs/shared.css')).toBe(true);
 	});
 });
