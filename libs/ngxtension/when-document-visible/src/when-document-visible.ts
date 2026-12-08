@@ -21,7 +21,7 @@ import {
  *
  * @example This example shows how to do an HTTP GET every 5 seconds only when the page is visible in the browser:
  * ```typescript
- * http.get('http://api').pipe(poll(5000), whenPageVisible()).subscribe(result => {})
+ * http.get('http://api').pipe(poll(5000), whenDocumentVisible()).subscribe(result => {})
  * ```
  * @public
  */
