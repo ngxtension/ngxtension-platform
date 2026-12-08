@@ -15,6 +15,7 @@ import { createInjectionToken } from 'ngxtension/create-injection-token';
 import {
 	Observable,
 	ReplaySubject,
+	Subject,
 	debounceTime,
 	fromEvent,
 	of,
@@ -148,11 +149,9 @@ function createResizeStream(
 	const screen = window?.screen;
 	const isSupport = !!window?.ResizeObserver;
 
-	let observer: ResizeObserver;
 	let lastBounds: Omit<ResizeResult, 'entries' | 'dpr'>;
 	let lastEntries: ResizeObserverEntry[] = [];
 
-	const torndown$ = new ReplaySubject<void>();
 	const scrollContainers: HTMLOrSVGElement[] | null = findScrollContainers(
 		nativeElement,
 		window,
@@ -171,12 +170,6 @@ function createResizeStream(
 			: debounce.resize
 		: null;
 
-	const debounceAndTorndown = <T>(
-		debounce: number | null,
-	): MonoTypeOperatorFunction<T> => {
-		return pipe(debounceTime(debounce ?? 0), takeUntil(torndown$));
-	};
-
 	return new Observable<ResizeResult>((subscriber) => {
 		if (!isSupport) {
 			subscriber.error(
@@ -184,6 +177,19 @@ function createResizeStream(
 			);
 			return;
 		}
+
+		let observer: ResizeObserver | undefined;
+		const torndown$ = new ReplaySubject<void>(1);
+		const resizeObserverEntries$ = new Subject<ResizeObserverEntry[]>();
+
+		// a debounce of 0 (or none/non-positive) means events are emitted right away
+		const debounceAndTorndown = <T>(
+			debounceMs: number | null,
+		): MonoTypeOperatorFunction<T> => {
+			return debounceMs !== null && debounceMs > 0
+				? pipe(debounceTime(debounceMs), takeUntil(torndown$))
+				: takeUntil(torndown$);
+		};
 
 		zone.runOutsideAngular(() => {
 			if (emitInitialResult) {
@@ -209,7 +215,14 @@ function createResizeStream(
 
 			const boundCallback = () => void callback(lastEntries);
 
-			observer = new ResizeObserver(callback);
+			// ResizeObserver callbacks use the scroll debounce (as react-use-measure does)
+			resizeObserverEntries$
+				.pipe(debounceAndTorndown(scrollDebounce))
+				.subscribe(callback);
+
+			observer = new ResizeObserver((entries) =>
+				resizeObserverEntries$.next(entries),
+			);
 
 			observer.observe(nativeElement, { box });
 			if (scroll) {
@@ -253,13 +266,11 @@ function createResizeStream(
 				observer.unobserve(nativeElement);
 				observer.disconnect();
 			}
+			resizeObserverEntries$.complete();
 			torndown$.next();
 			torndown$.complete();
 		};
-	}).pipe(
-		debounceTime(scrollDebounce ?? 0),
-		share({ connector: () => new ReplaySubject(1) }),
-	);
+	}).pipe(share({ connector: () => new ReplaySubject(1) }));
 }
 
 function calculateResult(
