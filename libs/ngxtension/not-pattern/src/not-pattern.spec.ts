@@ -109,16 +109,31 @@ describe('notPattern', () => {
 		expect(result).toBeNull();
 	});
 
-	it('should test number values', () => {
+	it('should test number values including 0', () => {
 		const control = new FormControl(42);
 		const validator = notPattern(/^4/);
-		const result = validator(control);
-
-		expect(result).toEqual({
+		expect(validator(control)).toEqual({
 			notPattern: {
 				disallowedPattern: '/^4/',
 				actualValue: 42,
 			},
 		});
+
+		const zeroControl = new FormControl(0);
+		expect(notPattern(/^0$/)(zeroControl)).toEqual({
+			notPattern: {
+				disallowedPattern: '/^0$/',
+				actualValue: 0,
+			},
+		});
 	});
+
+	it.each([true, false, NaN, Infinity, -Infinity])(
+		'should not test non-finite numbers or booleans (%p)',
+		(value) => {
+			const control = new FormControl(value);
+			const validator = notPattern(/[a-z]/i);
+			expect(validator(control)).toBeNull();
+		},
+	);
 });
