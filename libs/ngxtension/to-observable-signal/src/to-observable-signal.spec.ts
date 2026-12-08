@@ -1,6 +1,6 @@
-import { Injector, signal } from '@angular/core';
+import { Injector, signal, type Signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { BehaviorSubject, of, Subject } from 'rxjs';
+import { BehaviorSubject, Observable, of, Subject } from 'rxjs';
 import { toObservableSignal } from './to-observable-signal';
 
 describe('toObservableSignal()', () => {
@@ -93,6 +93,15 @@ describe('toObservableSignal()', () => {
 
 		// @ts-expect-error an Observable source is not writable
 		expect(observableSignal.set).toBeUndefined();
+	});
+
+	it('should accept a union of Signal and Observable sources', () => {
+		const injector = TestBed.inject(Injector);
+		const source: Signal<number> | Observable<number> = of(42);
+		const observableSignal = toObservableSignal(source, { injector });
+
+		const value: number | undefined = observableSignal();
+		expect(value).toBe(42);
 	});
 
 	it('should emit the value of the original signal as an observable', (done) => {

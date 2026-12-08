@@ -30,6 +30,10 @@ export function toObservableSignal<T>(
 	s: Observable<T> | Subscribable<T>,
 	options?: ToObservableOptions,
 ): Signal<T | undefined> & Observable<T>;
+export function toObservableSignal<T>(
+	s: Signal<T> | Observable<T> | Subscribable<T>,
+	options?: ToObservableOptions,
+): Signal<T | undefined> & Observable<T>;
 
 export function toObservableSignal<T>(
 	source: Signal<T> | Subscribable<T>,
