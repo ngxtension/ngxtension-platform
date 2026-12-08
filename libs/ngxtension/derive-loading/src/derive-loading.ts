@@ -2,7 +2,9 @@ import {
 	combineLatest,
 	concat,
 	debounce,
+	defer,
 	distinctUntilChanged,
+	EMPTY,
 	map,
 	materialize,
 	merge,
@@ -14,6 +16,7 @@ import {
 	ReplaySubject,
 	share,
 	startWith,
+	take,
 	takeUntil,
 	throwError,
 	timer,
@@ -43,7 +46,8 @@ export type DeriveLoadingOptions = {
  * has finished.
  *
  * The operation is finished when the source first emits, or when it completes or errors without emitting.
- * If the source errors, "false" is emitted first and the error is then re-thrown.
+ * If the source errors before the threshold, the error is re-thrown immediately; if it errors after the
+ * threshold, "false" is emitted first and the error is then re-thrown.
  *
  * @param options - The options to configure the loading state derivation.
  * @returns A observable that emits the loading flag.
@@ -57,35 +61,49 @@ export function deriveLoading<T>(
 	const loadingTime = options?.loadingTime ?? 1000;
 
 	return function <T>(source: Observable<T>): Observable<boolean> {
-		const result$ = source.pipe(
-			share({
-				connector: () => new ReplaySubject(1),
-				resetOnComplete: false,
-				resetOnRefCountZero: true,
-				resetOnError: true,
-			}),
-		);
+		return defer(() => {
+			let loadingStarted = false;
 
-		/* Emits when the source emits, completes or errors, so the loading
-		 * flag also goes back to false for a source that never emits. */
-		const settled$ = result$.pipe(materialize());
+			const result$ = source.pipe(
+				share({
+					connector: () => new ReplaySubject(1),
+					resetOnComplete: false,
+					resetOnRefCountZero: true,
+					resetOnError: false,
+				}),
+			);
 
-		return merge(
-			timer(threshold).pipe(
-				map(() => true),
-				takeUntil(settled$),
-			),
-			combineLatest([settled$, timer(threshold + loadingTime)]).pipe(
-				mergeMap(([notification]) =>
-					notification.kind === 'E'
-						? concat(
-								of(false),
-								throwError(() => notification.error),
-							)
-						: of(false),
+			/* Emits once when the source first emits, completes or errors, so the
+			 * loading flag also resets for a source that never emits. */
+			const settled$ = result$.pipe(materialize(), take(1));
+
+			return merge(
+				timer(threshold).pipe(
+					takeUntil(settled$),
+					map(() => {
+						loadingStarted = true;
+						return true;
+					}),
 				),
-			),
-		).pipe(startWith(false), distinctUntilChanged(), handleSyncValue());
+				settled$.pipe(
+					mergeMap((notification) =>
+						notification.kind === 'E' && !loadingStarted
+							? throwError(() => notification.error)
+							: EMPTY,
+					),
+				),
+				combineLatest([settled$, timer(threshold + loadingTime)]).pipe(
+					mergeMap(([notification]) =>
+						notification.kind === 'E'
+							? concat(
+									of(false),
+									throwError(() => notification.error),
+								)
+							: of(false),
+					),
+				),
+			).pipe(startWith(false), distinctUntilChanged(), handleSyncValue());
+		});
 	};
 }
 
