@@ -133,6 +133,32 @@ describe(connect.name, () => {
 				expect(state()).toEqual(1);
 			});
 		});
+
+		it('should stop both observable and signal connections on unsubscribe and tolerate repeated unsubscribe', () => {
+			const state = signal(0);
+
+			TestBed.runInInjectionContext(() => {
+				const sourceSignal = signal(1);
+				const source$ = new Subject<number>();
+				const connectedSignal = connect(state)
+					.with(() => sourceSignal())
+					.with(source$);
+
+				TestBed.flushEffects();
+				expect(state()).toEqual(1);
+
+				source$.next(10);
+				expect(state()).toEqual(10);
+
+				expect(() => connectedSignal.subscription.unsubscribe()).not.toThrow();
+				expect(() => connectedSignal.subscription.unsubscribe()).not.toThrow();
+
+				sourceSignal.set(2);
+				source$.next(20);
+				TestBed.flushEffects();
+				expect(state()).toEqual(10);
+			});
+		});
 	});
 
 	describe('connects an observable to a signal in injection context', () => {

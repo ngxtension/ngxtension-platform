@@ -191,7 +191,9 @@ export function connect(signal: WritableSignal<unknown>, ...args: any[]) {
 			) as unknown as Subscription | EffectRef;
 			// a signal source returns an EffectRef, which has destroy() and no unsubscribe()
 			this.subscription.add(
-				'destroy' in connection ? () => connection.destroy() : connection,
+				typeof (connection as EffectRef)?.destroy === 'function'
+					? () => (connection as EffectRef).destroy()
+					: (connection as Subscription),
 			);
 			return this;
 		},
