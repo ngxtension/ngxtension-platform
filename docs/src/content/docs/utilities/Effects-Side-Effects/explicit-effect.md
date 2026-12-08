@@ -82,6 +82,38 @@ explicitEffect(
 
 The values arrive in the same order as the deps, with their types preserved.
 
+### Angular `resource` / `rxResource`
+
+`resource.value()` throws when the resource has no value (for example while loading or after an error). Regular `effect()` can guard with `hasValue()` before reading `value()`, but `explicitEffect` evaluates each dependency eagerly.
+
+Pass the resource itself to get a snapshot that checks `hasValue()` before reading `value()`:
+
+```ts
+import { explicitEffect } from 'ngxtension/explicit-effect';
+
+explicitEffect([this.userResource], ([user]) => {
+	if (user.value) {
+		this.form.patchValue(user.value);
+	}
+});
+```
+
+The snapshot includes `value`, `status`, `isLoading`, `error`, and `hasValue`.
+
+When you only need the coalesced value, use `resourceValue()`:
+
+```ts
+import { explicitEffect, resourceValue } from 'ngxtension/explicit-effect';
+
+explicitEffect([resourceValue(this.userResource)], ([user]) => {
+	if (user) {
+		this.form.patchValue(user);
+	}
+});
+```
+
+This works with `effectOnceIf` and any other API that takes a signal reader.
+
 ## Cleanup
 
 The callback receives an `onCleanup` function as its second argument. The cleanup runs before the next run and when the effect is destroyed:
