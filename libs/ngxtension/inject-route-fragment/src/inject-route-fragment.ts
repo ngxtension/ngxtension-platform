@@ -39,6 +39,21 @@ export function injectRouteFragment(): Signal<string | null>;
 
 /**
  * The `injectRouteFragment` function allows you to access and transform url fragment from the current route.
+ * When `defaultValue` is provided (and not `undefined`), `parse` is only called when a fragment string is present.
+ *
+ * @param {InjectRouteFragmentOptions} options - inject options with a `parse` fn and a `defaultValue`.
+ * @returns {Signal} A `Signal` that emits the parsed fragment value or `defaultValue`.
+ */
+export function injectRouteFragment<T, D = T>(
+	options: InjectorOptions & {
+		parse: (v: string) => T;
+		defaultValue: Exclude<D, undefined>;
+		transform?: undefined;
+	},
+): Signal<T | Exclude<D, undefined>>;
+
+/**
+ * The `injectRouteFragment` function allows you to access and transform url fragment from the current route.
  * The `parse` function is called for every fragment, `null` included, unless a `defaultValue` replaces `null`.
  *
  * @param {InjectRouteFragmentOptions} options - inject options with a `parse` fn and an optional `defaultValue`.
@@ -64,17 +79,6 @@ export function injectRouteFragment<T>(
 
 /**
  * The `injectRouteFragment` function allows you to access url fragment from the current route.
- * Without `parse`, the fragment string is returned as-is and `defaultValue` is used only when there is no fragment.
- *
- * @param {InjectRouteFragmentOptions} options - inject options with a `defaultValue`.
- * @returns {Signal} A `Signal` that emits the url fragment, or `defaultValue` when there is none.
- */
-export function injectRouteFragment<T>(
-	options: InjectorOptions & { defaultValue: T },
-): Signal<string | T>;
-
-/**
- * The `injectRouteFragment` function allows you to access url fragment from the current route.
  *
  * @param {InjectorOptions} options - inject options like a custom injector.
  * @returns {Signal} A `Signal` that emits the url fragment, or `null` when there is none.
@@ -88,6 +92,21 @@ export function injectRouteFragment(
 ): Signal<string | null>;
 
 /**
+ * The `injectRouteFragment` function allows you to access url fragment from the current route.
+ * Without `parse`, the fragment string is returned as-is and `defaultValue` is used only when there is no fragment.
+ *
+ * @param {InjectRouteFragmentOptions} options - inject options with a `defaultValue`.
+ * @returns {Signal} A `Signal` that emits the url fragment, or `defaultValue` when there is none.
+ */
+export function injectRouteFragment<T>(
+	options: InjectorOptions & {
+		defaultValue: T;
+		parse?: undefined;
+		transform?: undefined;
+	},
+): Signal<string | T>;
+
+/**
  * The `injectRouteFragment` function allows you to access and transform url fragment from the current route.
  *
  * @param {InjectRouteFragmentOptions} options - inject options like parse fn and default value.
@@ -98,7 +117,13 @@ export function injectRouteFragment<T>(
 ): Signal<T | string | null>;
 
 export function injectRouteFragment<T>(
-	options?: InjectRouteFragmentOptions<T>,
+	options?:
+		| InjectRouteFragmentOptions<T>
+		| (InjectorOptions & {
+				parse?: (v: string) => T;
+				transform?: (v: string | null) => T;
+				defaultValue?: unknown;
+		  }),
 ) {
 	return assertInjector(injectRouteFragment, options?.injector, () => {
 		const route = inject(ActivatedRoute);
@@ -108,7 +133,7 @@ export function injectRouteFragment<T>(
 				return options.defaultValue;
 			}
 			if (options?.parse) {
-				return options.parse(fragment);
+				return (options.parse as (v: string | null) => T)(fragment);
 			}
 			if (options?.transform) {
 				return options.transform(fragment);

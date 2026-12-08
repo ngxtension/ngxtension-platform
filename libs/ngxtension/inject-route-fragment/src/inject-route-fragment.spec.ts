@@ -98,6 +98,8 @@ describe(injectRouteFragment.name, () => {
 		expect(instance.inferredFragmentFromCustomInjector?.()).toEqual(
 			'sample-fragment',
 		);
+		expect(instance.undefinedDefaultFragment()).toEqual('sample-fragment');
+		expect(instance.parsedWithDefault()).toEqual(15);
 	});
 
 	it('returns right signals and values for different parsers', async () => {
@@ -150,6 +152,18 @@ export class TestComponent implements OnInit {
 		defaultValue: 'default-fragment',
 	});
 	zeroFragmentDefaultValue: Signal<string | number> = injectRouteFragment({
+		defaultValue: 0,
+	});
+	explicitUndefinedParseDefault: Signal<string | number> = injectRouteFragment({
+		parse: undefined,
+		defaultValue: 0,
+	});
+	undefinedDefaultFragment: Signal<string | null> = injectRouteFragment({
+		defaultValue: undefined,
+	});
+	// with a non-undefined defaultValue, parse is only invoked with a non-null string
+	parsedWithDefault: Signal<number> = injectRouteFragment({
+		parse: (fragment) => fragment.length,
 		defaultValue: 0,
 	});
 	// @ts-expect-error a present fragment is still a string, so this is not Signal<number>
