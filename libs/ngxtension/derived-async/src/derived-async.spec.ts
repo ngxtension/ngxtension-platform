@@ -1,4 +1,11 @@
-import { Signal, signal } from '@angular/core';
+import {
+	Component,
+	computed,
+	effect,
+	input,
+	Signal,
+	signal,
+} from '@angular/core';
 import { fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { catchError, delay, map, Observable, of, startWith, timer } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -147,6 +154,83 @@ describe(derivedAsync.name, () => {
 					});
 					s;
 				}).toThrow(/Promises cannot be used with requireSync/i);
+			});
+		});
+		it('picks up a signal changed by an earlier effect', () => {
+			TestBed.runInInjectionContext(() => {
+				const value = signal(1);
+				effect(() => value.set(2));
+				const s = derivedAsync(() => of(value() > 1), { requireSync: true });
+
+				expect(s()).toEqual(false);
+				TestBed.flushEffects();
+				expect(s()).toEqual(true);
+			});
+		});
+		it('picks up a signal changed before the first effect run', () => {
+			TestBed.runInInjectionContext(() => {
+				const value = signal(1);
+				const previousValues: (number | undefined)[] = [];
+				const raw = derivedAsync(() => value(), { requireSync: true });
+				const s = derivedAsync(
+					(previousValue?: number) => {
+						previousValues.push(previousValue);
+						return of(value() * 10);
+					},
+					{ requireSync: true },
+				);
+
+				value.set(2);
+				TestBed.flushEffects();
+				expect(raw()).toEqual(2);
+				expect(s()).toEqual(20);
+
+				value.set(3);
+				TestBed.flushEffects();
+				expect(raw()).toEqual(3);
+				expect(s()).toEqual(30);
+				expect(previousValues).toEqual([undefined, 10, 20]);
+			});
+		});
+		it('picks up an input bound to a value other than its default', () => {
+			@Component({ selector: 'app-child', template: '{{ data() }}' })
+			class Child {
+				id = input(1);
+				data = derivedAsync(() => of(`id: ${this.id()}`), {
+					requireSync: true,
+				});
+			}
+			@Component({ imports: [Child], template: '<app-child [id]="2" />' })
+			class Parent {}
+
+			const fixture = TestBed.createComponent(Parent);
+			fixture.detectChanges();
+			expect(fixture.nativeElement.textContent).toEqual('id: 2');
+		});
+		it('subscribes only once if nothing changed before the first effect run', () => {
+			TestBed.runInInjectionContext(() => {
+				const subscriptions: boolean[] = [];
+				const value = signal(1);
+				const isPositive = computed(() => value() > 0);
+				const calls = signal(0);
+				const s = derivedAsync(
+					() => {
+						calls.update((c) => c + 1); // writing to signals is allowed
+						const result = isPositive();
+						return of(result).pipe(tap((v) => subscriptions.push(v)));
+					},
+					{ requireSync: true },
+				);
+
+				value.set(2); // isPositive stays the same
+				TestBed.flushEffects();
+				expect(subscriptions).toEqual([true]);
+
+				value.set(-1);
+				TestBed.flushEffects();
+				expect(s()).toEqual(false);
+				expect(subscriptions).toEqual([true, false]);
+				expect(calls()).toEqual(3);
 			});
 		});
 	});

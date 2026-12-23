@@ -10,6 +10,7 @@ import {
 	type Signal,
 	type WritableSignal,
 } from '@angular/core';
+import { createWatch, type Watch } from '@angular/core/primitives/signals';
 import { assertInjector } from 'ngxtension/assert-injector';
 import {
 	Observable,
@@ -218,8 +219,31 @@ export function derivedAsync<T>(
 		// sourceValue is a signal that will hold the current value and the state of the value
 		let sourceValue: WritableSignal<State<T>>;
 
+		let skipFirstComputation = options?.requireSync === true;
+		let initialWatch: Watch | undefined;
+
 		if (options?.requireSync && options?.initialValue === undefined) {
-			const initialCmp = computation(undefined);
+			let initialCmp!: ReturnType<typeof computation>;
+			let isInitialRun = true;
+
+			// track the signals read by the initial computation, so that the effect can tell if any of them changed
+			// before its first run. `run()` only calls this function again if one of them did.
+			initialWatch = createWatch(
+				() => {
+					if (isInitialRun) {
+						isInitialRun = false;
+						initialCmp = computation(undefined);
+					} else {
+						skipFirstComputation = false;
+					}
+				},
+				() => {
+					// nothing to schedule, the effect below runs the watch
+				},
+				true, // allow signal writes, same as in the effect below
+			);
+			destroyRef.onDestroy(() => initialWatch?.destroy());
+			initialWatch.run();
 
 			// we don't support promises with requireSync and no initialValue also the typings don't allow this case
 			if (isPromise(initialCmp)) {
@@ -244,8 +268,6 @@ export function derivedAsync<T>(
 			throw new Error(REQUIRE_SYNC_ERROR_MESSAGE);
 		}
 
-		let skipFirstComputation = options?.requireSync === true;
-
 		// effect runs inside injection context, so it will be cleanup up when context gets destroyed
 		effect(() => {
 			// we need to have an untracked() here because we don't want to register the sourceValue as a dependency
@@ -257,6 +279,12 @@ export function derivedAsync<T>(
 					? currentSourceValue.value
 					: undefined;
 			});
+
+			// don't skip the first computation if a signal has changed since the initial one
+			if (skipFirstComputation) {
+				initialWatch?.run();
+				initialWatch?.destroy();
+			}
 
 			const newSource = computation(currentValue);
 
